@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The emails carry OptimCE's logo and green (`#2e7d32`); they used a teal found
+  nowhere else in the product. The logo is `<APP_URL>/email/logo.png`, served by
+  crm-frontend: **deploy the frontend that has it first**. Keycloak's own emails
+  now share this layout (optimce-keycloak-theme).
+
 ### Added
 
 - Initial release. Polls `outbound_message` in the CRM database and delivers
