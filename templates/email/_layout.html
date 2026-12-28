@@ -6,6 +6,13 @@
   Word's engine. Anything cleverer looks worse in more places than it looks
   better.
 
+  The logo is served by the frontend (crm-frontend, public/email/logo.png): a
+  PNG, because clients do not render SVG. Many block remote images until the
+  reader allows them, so the name stays as text beside it, hence the empty alt.
+
+  The green is the app's primary-600. Keycloak's emails share this layout
+  (optimce-keycloak-theme, src/email/html/template.ftl): change both together.
+
   The footer is where §1.6's consent rule is enforced: an INFORMATIONAL message
   offers a way out, a TRANSACTIONAL one must not — an invoice or an invitation
   is not something a recipient can unsubscribe from, and offering the choice
@@ -15,10 +22,17 @@
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:8px;">
     <tr>
       <td style="padding:24px 28px 8px 28px;">
-        <div style="font-size:18px;font-weight:600;color:#0f766e;">OptimCE</div>
-        {% if community_name %}
-        <div style="font-size:13px;color:#616e7c;margin-top:2px;">{{ community_name }}</div>
-        {% endif %}
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+          {% if app_url %}
+          <td style="padding-right:10px;"><img src="{{ app_url }}/email/logo.png" width="31" height="30" alt="" style="display:block;border:0;"></td>
+          {% endif %}
+          <td>
+            <div style="font-size:18px;font-weight:600;color:#2e7d32;">OptimCE</div>
+            {% if community_name %}
+            <div style="font-size:13px;color:#616e7c;margin-top:2px;">{{ community_name }}</div>
+            {% endif %}
+          </td>
+        </tr></table>
       </td>
     </tr>
     <tr>
@@ -27,7 +41,7 @@
       </td>
     </tr>
     <tr>
-      <td style="padding:0 28px 24px 28px;font-size:12px;line-height:1.5;color:#7b8794;border-top:1px solid #e4e7eb;padding-top:16px;">
+      <td style="padding:0 28px 24px 28px;font-size:12px;line-height:1.5;color:#616e7c;border-top:1px solid #e4e7eb;padding-top:16px;">
         {% block footer %}{% endblock %}
       </td>
     </tr>

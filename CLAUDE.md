@@ -62,6 +62,8 @@ service); mirror its conventions. Read `README.md` for the domain.
   template or an undefined variable is a defect, not a hiccup.
 - `suppress_address` is set only when the provider blamed the ADDRESS (hard
   bounce, invalid mailbox, blocked contact) — not the request or the connection.
+  Brevo's `invalid_parameter` never sets it: the same code covers a bad sender or
+  replyTo, so it would block valid members over a configuration mistake.
 - **`StrictUndefined` on purpose.** A renamed producer field must fail loudly,
   not send a mail with a blank where the invoice number goes.
   `tests/test_templates.py` turns that into a red test rather than a production
@@ -90,6 +92,8 @@ service); mirror its conventions. Read `README.md` for the domain.
 - Brevo reports bounces by webhook only. With no inbound surface,
   `worker/suppression.py` polls `GET /v3/smtp/blockedContacts` instead — that is
   the only thing that keeps `email_suppression` current in production.
+  `startDate` and `endDate` go together or not at all (400 otherwise), and the
+  cursor only moves after a complete pass (`next_since`).
 - `httpx` is a **production** dependency here and test-only everywhere else in
   the monorepo. Same pin (`0.28.1`) so there is one version in the tree.
 

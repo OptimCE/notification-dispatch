@@ -368,3 +368,25 @@ def test_a_personal_export_mail_names_no_community(locale: str):
     email = RENDERER.render(_message("data_export.failed", locale=locale), community_name="C")
     for part in (email.subject, email.html, email.text):
         assert "None" not in part and "Les Coteaux" not in part
+
+
+@pytest.mark.parametrize("type_", ALL_DIRECTORIES)
+@pytest.mark.parametrize("locale", LOCALES)
+def test_html_carries_the_brand(type_: str, locale: str):
+    """The logo and the app's green, in every body and not only in the layout.
+
+    The colour is repeated inline in each `body.html`, because mail clients strip
+    stylesheets: a template copied from an old one would bring the old teal back.
+    """
+    html = RENDERER.render(_message(type_, locale=locale), community_name="C").html
+    assert 'src="https://app.optimce.test/email/logo.png"' in html
+    assert "#2e7d32" in html
+    assert "#0f766e" not in html
+
+
+def test_no_logo_without_an_app_url():
+    """APP_URL is optional in dev: no broken image then, the name is still there."""
+    renderer = EmailRenderer(app_url="", default_locale="fr", message_id_domain="")
+    html = renderer.render(_message("invoice.issued", locale="fr"), community_name="C").html
+    assert "<img" not in html
+    assert "OptimCE" in html
