@@ -13,13 +13,15 @@ blocked-contact list, which is the same data the webhook would have pushed, just
 later. Outbound only — no port, no gateway route, no inbound authentication to
 get wrong.
 
-``modifiedSince`` makes each pass incremental after the first.
+``startDate`` + ``endDate`` make each pass incremental after the first. Brevo
+refuses one without the other, and refuses a date in the future.
 """
 
 from __future__ import annotations
 
 import datetime
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -33,6 +35,10 @@ logger = logging.getLogger(__name__)
 _PAGE_SIZE = 100
 # Bounded so a provider returning an unbounded list cannot spin forever.
 _MAX_PAGES = 50
+# How far each incremental pass reaches back before the previous one, so a
+# contact blocked around the boundary is never skipped. `suppress` is idempotent:
+# re-seeing one costs nothing.
+_OVERLAP = datetime.timedelta(days=1)
 
 # Brevo's blocked-contact reasons -> our coded values. Anything unrecognised is
 # recorded as a hard bounce: over-suppressing an address is recoverable by hand,
@@ -43,10 +49,35 @@ _REASON_MAP = {
     "spam": SuppressionReason.COMPLAINT,
     "complaint": SuppressionReason.COMPLAINT,
     "unsubscribed": SuppressionReason.UNSUBSCRIBED,
+    "unsubscribedViaMA": SuppressionReason.UNSUBSCRIBED,
+    "unsubscribedViaEmail": SuppressionReason.UNSUBSCRIBED,
     "unsubscribedViaApi": SuppressionReason.UNSUBSCRIBED,
     "adminBlocked": SuppressionReason.MANUAL,
     "contactFlaggedAsSpam": SuppressionReason.COMPLAINT,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class SyncResult:
+    """What one pass did.
+
+    ``complete`` is False when the provider could not be reached or refused a
+    page, so contacts may be missing. ``seen`` alone cannot say that: a refused
+    pass and a quiet day both see 0.
+    """
+
+    seen: int
+    complete: bool
+
+
+def next_since(result: SyncResult, *, now: datetime.datetime) -> datetime.datetime | None:
+    """Where the pass after ``result`` starts. None reads the whole list.
+
+    After an incomplete pass the next one starts over, without dates. Nothing it
+    missed is skipped, however long the outage, and a window the provider refuses
+    cannot be sent again for ever.
+    """
+    return now - _OVERLAP if result.complete else None
 
 
 async def sync_provider_suppressions(
@@ -55,27 +86,33 @@ async def sync_provider_suppressions(
     cfg: Settings,
     since: datetime.datetime | None,
     client: httpx.AsyncClient | None = None,
-) -> int:
-    """Pull blocked contacts modified since ``since`` and record them.
+) -> SyncResult:
+    """Pull the contacts blocked since ``since`` (all of them if None), record them.
 
-    Returns the number of addresses seen. A no-op for any transport other than
-    Brevo — SMTP has no equivalent list, and its hard bounces are already
-    classified at send time.
+    A no-op for any transport other than Brevo — SMTP has no equivalent list, and
+    its hard bounces are already classified at send time.
     """
     if cfg.EMAIL_TRANSPORT.strip().upper() != "BREVO" or not cfg.BREVO_API_KEY.strip():
-        return 0
+        return SyncResult(seen=0, complete=True)
 
     owns_client = client is None
     http = client or httpx.AsyncClient(
         timeout=httpx.Timeout(cfg.BREVO_TIMEOUT_SECONDS),
         headers={"api-key": cfg.BREVO_API_KEY, "accept": "application/json"},
     )
+    window: dict[str, str] = {}
+    if since is not None:
+        # Both or neither (400 `missing_parameter` otherwise). Today in UTC is never
+        # a future date for Brevo; what it blocks later today, the overlap of the
+        # next pass picks up.
+        window = {
+            "startDate": since.date().isoformat(),
+            "endDate": datetime.datetime.now(datetime.UTC).date().isoformat(),
+        }
     seen = 0
     try:
         for page in range(_MAX_PAGES):
-            params: dict[str, Any] = {"limit": _PAGE_SIZE, "offset": page * _PAGE_SIZE}
-            if since is not None:
-                params["startDate"] = since.date().isoformat()
+            params: dict[str, Any] = {"limit": _PAGE_SIZE, "offset": page * _PAGE_SIZE, **window}
             try:
                 response = await http.get(
                     f"{cfg.BREVO_BASE_URL.rstrip('/')}/v3/smtp/blockedContacts", params=params
@@ -85,18 +122,18 @@ async def sync_provider_suppressions(
                 # can see, and the next tick tries again. A provider outage must
                 # not take the dispatch loop down with it.
                 logger.warning("Brevo suppression sync unreachable: %s", exc)
-                return seen
+                return SyncResult(seen=seen, complete=False)
             if response.status_code != 200:
                 logger.warning(
                     "Brevo suppression sync returned %s: %s",
                     response.status_code,
                     response.text[:200],
                 )
-                return seen
+                return SyncResult(seen=seen, complete=False)
 
             contacts = _contacts(response)
             if not contacts:
-                return seen
+                return SyncResult(seen=seen, complete=True)
             for contact in contacts:
                 address = str(contact.get("email", "")).strip()
                 if not address:
@@ -112,9 +149,11 @@ async def sync_provider_suppressions(
                 )
                 seen += 1
             if len(contacts) < _PAGE_SIZE:
-                return seen
+                return SyncResult(seen=seen, complete=True)
+        # Complete all the same: the list comes newest first, and reading it again
+        # would stop at the same page.
         logger.warning("Brevo suppression sync hit the %s-page cap", _MAX_PAGES)
-        return seen
+        return SyncResult(seen=seen, complete=True)
     finally:
         if owns_client:
             await http.aclose()

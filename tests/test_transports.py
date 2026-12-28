@@ -163,6 +163,26 @@ async def test_brevo_suppresses_the_address_when_the_provider_blames_it():
     assert exc.value.suppress_address == "member@example.test"
 
 
+@pytest.mark.parametrize(
+    "message",
+    ["sender is not valid", "replyTo is not valid", "Invalid email address"],
+)
+async def test_brevo_does_not_suppress_on_a_generic_invalid_parameter(message: str):
+    """`invalid_parameter` covers the whole request, not only the recipient.
+
+    Brevo documents no way to tell which field it blames. Suppressing on it means
+    that one bad `EMAIL_FROM_ADDRESS` blocks, for good, every member written to.
+    """
+    transport = _brevo(
+        lambda request: httpx.Response(400, json={"code": "invalid_parameter", "message": message})
+    )
+    with pytest.raises(TransportError) as exc:
+        await transport.send(MESSAGE)
+    await transport.aclose()
+    assert exc.value.permanent is True
+    assert exc.value.suppress_address is None
+
+
 async def test_brevo_timeouts_are_transient():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("too slow", request=request)

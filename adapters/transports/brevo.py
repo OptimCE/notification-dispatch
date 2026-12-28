@@ -31,7 +31,13 @@ logger = logging.getLogger(__name__)
 _PERMANENT_STATUSES = frozenset({400, 404, 405, 409, 413, 415, 422})
 # Brevo error codes that identify the ADDRESS as the problem, so it belongs on
 # the suppression list rather than being retried or merely failed.
-_ADDRESS_ERROR_CODES = frozenset({"invalid_parameter", "blocked_contact", "invalid_email"})
+#
+# `invalid_parameter` is NOT one of them, even though Brevo uses it for a bad
+# recipient: it uses it for a bad sender or replyTo too, and documents no way to
+# tell them apart. Suppressing on it would let one wrong EMAIL_FROM_ADDRESS block,
+# for good, every member written to. The message still fails permanently, and a
+# mailbox that really bounces arrives through `worker/suppression.py`.
+_ADDRESS_ERROR_CODES = frozenset({"blocked_contact", "invalid_email"})
 
 
 class BrevoTransport:

@@ -33,7 +33,7 @@ from core.logging import configure_logging
 from core.tracing import setup_tracer_provider
 from infra.outbound_repository import OutboundRepository
 from worker.dispatch import dispatch_once
-from worker.suppression import sync_provider_suppressions
+from worker.suppression import next_since, sync_provider_suppressions
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -109,16 +109,13 @@ async def _suppression_loop(shutdown: asyncio.Event) -> None:
     while not shutdown.is_set():
         try:
             async with AsyncSessionCRMFactory() as session:
-                seen = await sync_provider_suppressions(
+                result = await sync_provider_suppressions(
                     repo=OutboundRepository(session), cfg=settings, since=since
                 )
                 await session.commit()
-            if seen:
-                logger.info("suppression sync recorded %s blocked contact(s)", seen)
-            # Overlap by a day so a message modified around the cursor boundary
-            # is never skipped; `suppress` is idempotent, so re-seeing one costs
-            # nothing.
-            since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1)
+            if result.seen:
+                logger.info("suppression sync recorded %s blocked contact(s)", result.seen)
+            since = next_since(result, now=datetime.datetime.now(datetime.UTC))
         except Exception:
             logger.exception("suppression sync failed")
         with contextlib.suppress(TimeoutError):
